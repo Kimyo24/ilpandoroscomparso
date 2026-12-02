@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Il pandoro perduto</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101b17 radial-gradient(ellipse at top,#294335,transparent 70%);color:#fff3e4;font:1rem system-ui,sans-serif;min-height:100vh}
+main{width:min(720px,100%);margin:auto;padding:24px 16px}
+h1{font:700 clamp(2rem,7vw,3.8rem) Georgia,serif;letter-spacing:-.04em;margin:0;text-align:center}
+p{text-align:center;margin:10px 0 17px;color:#edcfb7}
+.controls,.stats{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap}
+.stats{margin:13px 0;gap:20px;font-variant-numeric:tabular-nums}
+button,select{font:inherit;border:1px solid #aa735c;border-radius:12px;padding:8px 11px;background:#382821;color:inherit;min-height:44px;cursor:pointer}
+#new{background:#ffbc83;color:#2c160e;font-weight:700}
+#board{position:relative;margin:auto;width:min(100%,360px,calc(max(440px,100svh - 255px) * .8));aspect-ratio:4/5;display:grid;grid-template-columns:repeat(var(--n),1fr);grid-template-rows:repeat(var(--n),1fr);border-radius:14px;overflow:hidden;background:#15100e;box-shadow:0 12px 40px #1009}
+#board button{border:0;border-radius:0;padding:0;min-height:0;background-image:var(--photo);background-size:var(--scale) var(--scale);box-shadow:inset 0 0 0 1px #fff5}
+#board button[aria-pressed=true]{box-shadow:inset 0 0 0 4px #ffbc83;z-index:1}
+#board button:focus-visible{outline:3px dashed white;outline-offset:-6px;z-index:2}
+#board.won button{box-shadow:none}
+#preview{position:absolute;inset:0;width:100%;height:100%;z-index:3;pointer-events:none}
+#result{font-weight:700;color:#ffbc83}
+
+.host{display:flex;align-items:center;justify-content:center;gap:12px;margin:12px auto 16px;color:#edcfb7;max-width:380px}
+.host img{display:block;width:clamp(124px,38vw,180px);aspect-ratio:6/5;object-fit:cover;object-position:center 51%;flex-shrink:0;border-radius:16px;border:2px solid #ffbc83}
+.host strong{color:#fff3e4}
+.piece-count{font-weight:700;padding:0 6px}
+dialog{max-width:min(410px,calc(100% - 32px));max-height:90svh;overflow:auto;text-align:center;background:#21352a;color:#fff3e4;border:1px solid #ffbc83;border-radius:20px;padding:20px}
+dialog::backdrop{background:#050a07d9}
+dialog img{max-width:100%;height:min(34svh,240px);border-radius:12px}
+dialog h2{font:700 clamp(1.35rem,5vw,1.9rem) Georgia,serif}
+dialog form{display:inline}
+#again{background:#ffbc83;color:#2c160e;font-weight:700;margin:4px}
+</style>
+</head>
+<body>
+<main>
+<h1>Il pandoro perduto</h1>
+<div class="host">
+<img src="gianfranco.jpg" alt="Gianfranco con due pollici alzati">
+<div><strong>Gianfranco presenta</strong><br>Tocca due tessere per scambiarle e ritrovare il pandoro!</div>
+</div>
+<div class="controls">
+<span class="piece-count">25 pezzi</span>
+<button id="new">Mescola</button>
+<button id="music" aria-pressed="false">Attiva musica</button>
+<button id="hint" aria-pressed="false">Mostra foto</button>
+</div>
+<div class="stats"><span>Mosse <strong id="moves">0</strong></span><span>Tempo <strong id="time">0:00</strong></span></div>
+<div id="board" role="group" aria-label="Tessere del puzzle"><img id="preview" alt="Foto completa" hidden></div>
+<p id="result" role="status"></p>
+<audio id="soundtrack" src="natale.mp3" preload="auto" loop></audio>
+<dialog id="victory" aria-labelledby="victory-title">
+<img src="pandoro.jpg" alt="Gianfri solleva il pandoro ritrovato">
+<h2 id="victory-title">Complimenti sei riuscito a trovare il pandoro ed hai salvato il Natale</h2>
+<button id="again">Gioca di nuovo</button>
+<form method="dialog"><button>Chiudi</button></form>
+</dialog>
+</main>
+<script>
+const photo = 'pandoro.jpg';
+const board = document.querySelector('#board');
+const preview = document.querySelector('#preview');
+const victory = document.querySelector('#victory');
+const soundtrack = document.querySelector('#soundtrack');
+const music = document.querySelector('#music');
+const size = 5;
+let musicEnabled = true;
+
+function updateMusicButton() {
+  const playing = !soundtrack.paused;
+  music.setAttribute('aria-pressed', playing);
+  music.textContent = playing ? 'Disattiva musica' : 'Attiva musica';
+}
+
+function playMusic() {
+  if (musicEnabled && soundtrack.paused) soundtrack.play().catch(updateMusicButton);
+}
+
+soundtrack.volume = 0.3;
+soundtrack.addEventListener('play', updateMusicButton);
+soundtrack.addEventListener('pause', updateMusicButton);
+music.addEventListener('click', () => {
+  musicEnabled = soundtrack.paused;
+  if (musicEnabled) playMusic();
+  else soundtrack.pause();
+});
+const hint = document.querySelector('#hint');
+const moves = document.querySelector('#moves');
+const time = document.querySelector('#time');
+const result = document.querySelector('#result');
+let order, tiles, selected, count, started, timer, won;
+preview.src = photo;
+board.style.setProperty('--photo', 'url(' + photo + ')');
+
+function setPreview(visible) {
+  preview.hidden = !visible;
+  hint.setAttribute('aria-pressed', visible);
+  hint.textContent = visible ? 'Nascondi foto' : 'Mostra foto';
+  tiles.forEach(tile => { tile.disabled = visible; });
+}
+
+function updateClock() {
+  const seconds = started === null ? 0 : Math.floor((Date.now() - started) / 1000);
+  time.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+}
+
+function solved() {
+  return order.every((piece, index) => piece === index);
+}
+
+function showTile(index) {
+  const piece = order[index];
+  const step = 100 / (size - 1);
+  tiles[index].style.backgroundPosition = (piece % size) * step + '% ' + Math.floor(piece / size) * step + '%';
+  tiles[index].setAttribute('aria-label', 'Tessera ' + (piece + 1) + ', posizione ' + (index + 1));
+  tiles[index].setAttribute('aria-pressed', selected === index);
+}
+
+function choose(index) {
+  if (won) return;
+  if (started === null) {
+    playMusic();
+    started = Date.now();
+    timer = setInterval(updateClock, 250);
+  }
+  if (selected === null || selected === index) {
+    selected = selected === index ? null : index;
+    showTile(index);
+    return;
+  }
+  const first = selected;
+  [order[first], order[index]] = [order[index], order[first]];
+  selected = null;
+  showTile(first);
+  showTile(index);
+  moves.textContent = ++count;
+  if (solved()) {
+    won = true;
+    clearInterval(timer);
+    updateClock();
+    board.classList.add('won');
+    result.textContent = '🎄 Pandoro ritrovato!';
+    victory.showModal();
+  }
+}
+
+function reset() {
+  clearInterval(timer);
+  started = selected = null;
+  count = 0;
+  moves.textContent = count;
+  result.textContent = '';
+  won = false;
+  updateClock();
+  order = Array.from({length: size * size}, (_, index) => index);
+  for (let index = order.length - 1; index > 0; index--) {
+    const other = Math.floor(Math.random() * (index + 1));
+    [order[index], order[other]] = [order[other], order[index]];
+  }
+  if (solved()) [order[0], order[1]] = [order[1], order[0]];
+  board.classList.remove('won');
+  board.style.setProperty('--n', size);
+  board.style.setProperty('--scale', size * 100 + '%');
+  tiles = order.map((_, index) => {
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.addEventListener('click', () => choose(index));
+    return tile;
+  });
+  board.replaceChildren(...tiles, preview);
+  tiles.forEach((_, index) => showTile(index));
+  setPreview(false);
+}
+
+document.querySelector('#new').addEventListener('click', reset);
+document.querySelector('#again').addEventListener('click', () => {
+  victory.close();
+  reset();
+});
+hint.addEventListener('click', () => setPreview(preview.hidden));
+reset();
+</script>
+</body>
+</html>
